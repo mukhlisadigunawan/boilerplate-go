@@ -1,0 +1,36 @@
+package {{LowerCase .EntityName}}getone
+
+import (
+	"context"
+	"fmt"
+)
+
+//go:generate mockery --name Outport -output mocks/
+
+type {{PascalCase .EntityName}}GetOneInteractor struct {
+	outport Outport
+}
+
+func NewUsecase(outputPort Outport) Inport {
+	return &{{PascalCase .EntityName}}GetOneInteractor{
+		outport: outputPort,
+	}
+}
+
+func (r *{{PascalCase .EntityName}}GetOneInteractor) Execute(ctx context.Context, req InportRequest) (*InportResponse, error) {
+
+	res := &InportResponse{}
+
+    {{CamelCase .EntityName}}Obj, err := r.outport.FindOne{{PascalCase .EntityName}}ByID(ctx, req.{{PascalCase .EntityName}}ID)
+    if err != nil {
+        return nil, err
+    }
+
+    if {{CamelCase .EntityName}}Obj == nil {
+        return nil, fmt.Errorf("object not found")
+    }
+
+    res.{{PascalCase .EntityName}} = {{CamelCase .EntityName}}Obj
+
+	return res, nil
+}

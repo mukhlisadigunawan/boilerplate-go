@@ -1,0 +1,9 @@
+package {{LowerCase .EntityName}}getall
+
+import (
+    "{{.PackagePath}}/domain_{{.DomainName}}/model/repository"
+)
+
+type Outport interface {
+	repository.FindAll{{PascalCase .EntityName}}Repo
+}

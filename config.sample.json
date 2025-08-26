@@ -1,0 +1,27 @@
+{
+    "jwt_secret_key": "5df205bdb559237991000b0e3e6fd6ba1f2111d52c9f156f51853b82c47d2cb2a3be907615e79d2c0b9ac4f566509531983288057522431da69ad596af10a2dc",
+    "database": {
+        "mongodb": {
+            "host": "localhost:27017",
+            "database": "yourdb",
+            "username": "",
+            "password": ""
+        }
+    },
+    "cache": {
+        "redis": {
+            "address": "localhost",
+            "port": 6379,
+            "db": 0,
+            "password": ""
+        }
+    },
+    "message_broker": {
+        "rabbitmq": {
+            "address": "localhost",
+            "port": 5672,
+            "username": "guest",
+            "password": "guest"
+        }
+    }
+}

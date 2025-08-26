@@ -1,0 +1,233 @@
+package mongodb
+
+import (
+	"boilerplate-go/shared/config"
+	"boilerplate-go/shared/infrastructure/logger"
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/readpref"
+)
+
+type MongoDB struct {
+	Client       *mongo.Client
+	HiddenClient *mongo.Client
+	log          logger.Logger
+	config       *config.Config
+}
+
+type Session struct {
+}
+
+var (
+	instance *MongoDB
+	once     sync.Once
+)
+
+func NewMongoDB(cfg *config.Config, log logger.Logger) (*MongoDB, error) {
+	var err error
+	once.Do(func() {
+		instance, err = initMongoDB(cfg, log)
+	})
+	return instance, err
+}
+
+func initMongoDB(cfg *config.Config, log logger.Logger) (*MongoDB, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dbHost := strings.Join(cfg.Database.MongoDB.Host, ",")
+	var connStr strings.Builder
+	connStr.WriteString("mongodb://")
+
+	if cfg.Database.MongoDB.Username != "" && cfg.Database.MongoDB.Password != "" {
+		connStr.WriteString(fmt.Sprintf("%s:%s@%s", cfg.Database.MongoDB.Username, cfg.Database.MongoDB.Password, dbHost))
+	} else {
+		connStr.WriteString(dbHost)
+	}
+
+	// &readPreference=SecondaryPreferred
+	connStr.WriteString("/?authSource=admin")
+
+	if cfg.Database.MongoDB.SSL {
+		connStr.WriteString("&ssl=true")
+	}
+
+	if cfg.Database.MongoDB.ReplicaSet != "" {
+		connStr.WriteString("&replicaSet=" + cfg.Database.MongoDB.ReplicaSet)
+	}
+
+	uri := connStr.String()
+	if cfg.Database.MongoDB.Username != "" && cfg.Database.MongoDB.Password != "" {
+		maskedURL := strings.Replace(uri, cfg.Database.MongoDB.Username, "username", 1)
+		maskedURL = strings.Replace(maskedURL, cfg.Database.MongoDB.Password, "password", 1)
+		log.Info(context.Background(), "MongoDb Init", log.Any("uri", maskedURL))
+		// fmt.Printf("\n>>>>>>> MongoDB URI : %s\n\n", maskedURL)
+	}
+
+	clientOptions := options.Client().
+		ApplyURI(uri).
+		SetMaxPoolSize(100).
+		SetMinPoolSize(10).
+		SetMaxConnIdleTime(30 * time.Second).
+		SetServerSelectionTimeout(30 * time.Second).
+		SetConnectTimeout(30 * time.Second)
+
+	// Only set ReplicaSet option if it's specified in the config
+	if cfg.Database.MongoDB.ReplicaSet != "" {
+		clientOptions.ApplyURI(uri + cfg.Database.MongoDB.ReplicaSet) // add replica set
+		clientOptions.SetReplicaSet(cfg.Database.MongoDB.ReplicaSet)
+	}
+
+	// 	client, err := mongo.Connect(ctx, clientOptions)
+	// 	if err != nil {
+	// 		log.Error(ctx, "Failed to connect to MongoDB: %v", err)
+	// 		return nil, err
+	// 	}
+
+	// 	log.Info(ctx, "MongoDb Init", log.Any("context", "Success Connected MongoDB"))
+
+	// 	// Initialize hiddenClient only if using a replica set
+	// 	var hiddenClient *mongo.Client
+	// 	if cfg.Database.MongoDB.ReplicaSet != "" {
+	// 		hiddenClientOptions := options.Client().
+	// 			ApplyURI(uri + cfg.Database.MongoDB.ReplicaSet).
+	// 			SetMaxPoolSize(50).
+	// 			SetMinPoolSize(5).
+	// 			SetMaxConnIdleTime(30 * time.Second).
+	// 			SetServerSelectionTimeout(30 * time.Second).
+	// 			SetConnectTimeout(30 * time.Second).
+	// 			SetReplicaSet(cfg.Database.MongoDB.ReplicaSet).
+	// 			SetReadPreference(readpref.SecondaryPreferred())
+
+	// 		hiddenClient, err = mongo.Connect(ctx, hiddenClientOptions)
+	// 		if err != nil {
+	// 			log.Error(ctx, "Failed to connect to MongoDB hidden node: %v", err)
+	// 			return nil, err
+	// 		}
+
+	// 		log.Info(ctx, "Successfully connected to MongoDB hidden node")
+	// 	}
+
+	// 	mongodb := &MongoDB{
+	// 		Client:       client,
+	// 		HiddenClient: hiddenClient,
+	// 		log:          log,
+	// 		config:       cfg,
+	// 	}
+
+	// 	// Create indexes after successful connection
+	// 	// err = mongodb.CreateIndexes(ctx)
+	// 	// if err != nil {
+	// 	// 	log.Error(ctx, "Failed to create indexes: %v", err)
+	// 	// 	return nil, err
+	// 	// }
+
+	// 	// seed data configuration
+	// 	// if cfg.Database.MongoDB.Seed.Active {
+	// 	// 	kratosClient, _ := auth.NewKratosClient(cfg.Ory.Kratos.ServerURL)
+	// 	// 	seedConfig := SeedConfig{
+	// 	// 		Active:          cfg.Database.MongoDB.Seed.Active,
+	// 	// 		SuperAdminEmail: cfg.Database.MongoDB.Seed.SuperAdminEmail,
+	// 	// 		SuperAdminPhone: cfg.Database.MongoDB.Seed.SuperAdminPhone,
+	// 	// 		DefaultTenant: struct {
+	// 	// 			Name        string
+	// 	// 			Description string
+	// 	// 		}{
+	// 	// 			Name:        cfg.Database.MongoDB.Seed.DefaultTenant.Name,
+	// 	// 			Description: cfg.Database.MongoDB.Seed.DefaultTenant.Description,
+	// 	// 		},
+	// 	// 	}
+
+	// 	// 	// Seed data
+	// 	// 	err = mongodb.SeedData(ctx, kratosClient, seedConfig)
+	// 	// 	if err != nil {
+	// 	// 		log.Error(ctx, "Failed to seed data: %v", err)
+	// 	// 		return nil, err
+	// 	// 	}
+	// 	// }
+
+	//		return mongodb, nil
+	//	}
+	client, err := mongo.Connect(ctx, clientOptions)
+	if err != nil {
+		log.Error(ctx, "Failed to connect to MongoDB", err)
+		return nil, err
+	}
+
+	// Pastikan koneksi benar-benar jalan
+	if err := client.Ping(ctx, readpref.Primary()); err != nil {
+		log.Error(ctx, "Failed to ping MongoDB", err)
+		return nil, err
+	}
+
+	log.Info(ctx, "MongoDb Init", log.Any("context", "Success Connected MongoDB"))
+
+	// Initialize hiddenClient only if using a replica set
+	var hiddenClient *mongo.Client
+	if cfg.Database.MongoDB.ReplicaSet != "" {
+		hiddenClientOptions := options.Client().
+			ApplyURI(uri).
+			SetMaxPoolSize(50).
+			SetMinPoolSize(5).
+			SetMaxConnIdleTime(30 * time.Second).
+			SetServerSelectionTimeout(30 * time.Second).
+			SetConnectTimeout(30 * time.Second).
+			SetReplicaSet(cfg.Database.MongoDB.ReplicaSet).
+			SetReadPreference(readpref.SecondaryPreferred())
+
+		hiddenClient, err = mongo.Connect(ctx, hiddenClientOptions)
+		if err != nil {
+			log.Error(ctx, "Failed to connect to MongoDB hidden node", err)
+			return nil, err
+		}
+
+		if err := hiddenClient.Ping(ctx, readpref.SecondaryPreferred()); err != nil {
+			log.Error(ctx, "Failed to ping MongoDB hidden node", err)
+			return nil, err
+		}
+
+		log.Info(ctx, "Successfully connected to MongoDB hidden node")
+	}
+	mongodb := &MongoDB{
+		Client:       client,
+		HiddenClient: hiddenClient,
+		log:          log,
+		config:       cfg,
+	}
+	return mongodb, nil
+}
+
+func (m *MongoDB) Close() {
+	if m.Client != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := m.Client.Disconnect(ctx); err != nil {
+			m.log.Error(ctx, "Failed to disconnect from MongoDB: %v", err)
+		}
+	}
+	if m.HiddenClient != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := m.HiddenClient.Disconnect(ctx); err != nil {
+			m.log.Error(ctx, "Failed to disconnect from MongoDB hidden node: %v", err)
+		}
+	}
+}
+
+// GetCollection returns a collection for non-transactional operations
+func (m *MongoDB) GetCollection(name string) *mongo.Collection {
+	return m.Client.Database(m.config.Database.MongoDB.Database).Collection(name)
+}
+
+// GetHiddenCollection returns a collection for reporting and slow-running processes
+func (m *MongoDB) GetHiddenCollection(name string) *mongo.Collection {
+	if m.HiddenClient != nil {
+		return m.HiddenClient.Database(m.config.Database.MongoDB.Database).Collection(name)
+	}
+	return m.Client.Database(m.config.Database.MongoDB.Database).Collection(name)
+}
